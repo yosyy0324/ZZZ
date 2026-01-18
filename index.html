@@ -1,0 +1,451 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Shooter Game</title>
+<style>
+    body {
+        margin:0;
+        background:#111;
+        color:#fff;
+        font-family:sans-serif;
+        overflow:hidden;
+        touch-action:none;
+    }
+    #gameArea {
+        position:relative;
+        width:100vw;
+        height:100vh;
+        background:#222;
+        overflow:hidden;
+    }
+    #player {
+        position:absolute;
+        width:60px;
+        height:20px;
+        background:#0af;
+        bottom:20px;
+        left:50%;
+        transform:translateX(-50%);
+        border-radius:4px;
+    }
+    .bullet {
+        position:absolute;
+        width:10px;
+        height:20px;
+        background:#fff;
+        border-radius:3px;
+    }
+    .enemy {
+        position:absolute;
+        width:50px;
+        height:50px;
+        text-align:center;
+        line-height:50px;
+        font-size:18px;
+        font-weight:bold;
+        border-radius:4px;
+    }
+    #moneyDisplay {
+        position:absolute;
+        top:10px;
+        right:10px;
+        font-size:20px;
+    }
+    #waitingScreen {
+        position:absolute;
+        top:0;
+        left:0;
+        width:100%;
+        height:100%;
+        background:rgba(0,0,0,0.8);
+        display:none;
+        padding:20px;
+        box-sizing:border-box;
+    }
+    #startButton {
+        margin-top:20px;
+        padding:15px 20px;
+        background:#0af;
+        border-radius:5px;
+        text-align:center;
+        width:200px;
+    }
+    .upgrade {
+        margin-top:10px;
+        padding:10px;
+        background:#333;
+        border-radius:6px;
+        font-size:16px;
+    }
+    #slowZone {
+        position:absolute;
+        width:100%;
+        height:25%;
+        bottom:20px;
+        background:rgba(255,0,0,0.1);
+        display:none;
+    }
+    #laser {
+        position:absolute;
+        width:100%;
+        height:5px;
+        background:#f0f;
+        top:60%;
+        display:none;
+    }
+</style>
+</head>
+<body>
+
+<div id="gameArea">
+    <div id="moneyDisplay">¥0</div>
+    <div id="player"></div>
+    <div id="slowZone"></div>
+    <div id="laser"></div>
+
+    <div id="waitingScreen">
+        <h2>強化メニュー</h2>
+        <div id="upgrades"></div>
+        <div id="startButton">ゲーム再開</div>
+    </div>
+</div>
+
+<script>
+/*===============================================================
+    初期パラメータ
+===============================================================*/
+let money = 0;
+let enemySpawnInterval = 2000;      // 初期 2秒に1体
+let enemySpeedLevel = 1;            // 12秒で落下＝速度1
+let enemyHPLevel = 1.05;            // HP倍率
+let lastUpgradeTime = Date.now();
+
+let bulletPower = 1;                // 基本ダメージ
+let bulletFreq = 1000;              // 発射間隔 (ms)
+let bulletSize = 1;                 // サイズ倍率
+let bulletCount = 1;                // 同時発射数
+let bulletPierce = false;           // 貫通
+let bulletSpread = false;           // 周囲へ1ダメージ弾
+let enableLaser = false;            // レーザー
+let enableSlowZone = false;         // スローゾーン
+
+const gameArea = document.getElementById("gameArea");
+const player = document.getElementById("player");
+const moneyDisplay = document.getElementById("moneyDisplay");
+const waitingScreen = document.getElementById("waitingScreen");
+const upgradesDiv = document.getElementById("upgrades");
+const startButton = document.getElementById("startButton");
+const slowZone = document.getElementById("slowZone");
+const laser = document.getElementById("laser");
+
+let enemies = [];
+let bullets = [];
+let gameRunning = true;
+
+/*===============================================================
+    プレイヤー移動（タッチで左右スライド）
+===============================================================*/
+gameArea.addEventListener("touchmove", (e)=>{
+    let x = e.touches[0].clientX;
+    player.style.left = (x - player.offsetWidth/2) + "px";
+});
+
+/*===============================================================
+    弾発射ループ
+===============================================================*/
+setInterval(()=>{
+    if(!gameRunning) return;
+
+    for(let i=0; i<bulletCount; i++){
+        spawnBullet();
+    }
+}, bulletFreq);
+
+/*---------------------------------------------------------------*/
+function spawnBullet(){
+    let b = document.createElement("div");
+    b.classList.add("bullet");
+    b.style.width = 10 * bulletSize + "px";
+    b.style.height = 20 * bulletSize + "px";
+
+    let px = player.offsetLeft + player.offsetWidth/2 - b.offsetWidth/2;
+    let py = player.offsetTop - 20;
+
+    b.style.left = px + "px";
+    b.style.top  = py + "px";
+
+    b.power = bulletPower;
+    b.pierce = bulletPierce;
+
+    bullets.push(b);
+    gameArea.appendChild(b);
+}
+
+/*===============================================================
+    敵生成ループ
+===============================================================*/
+setInterval(()=>{
+    if(!gameRunning) return;
+    spawnEnemy();
+}, enemySpawnInterval);
+
+/*---------------------------------------------------------------*/
+function spawnEnemy(){
+    let e = document.createElement("div");
+    e.classList.add("enemy");
+    e.maxHP = Math.round(randomRange(1,4) * enemyHPLevel);
+    e.hp = e.maxHP;
+
+    e.style.left = Math.random()*(gameArea.offsetWidth-50)+"px";
+    e.style.top = "-60px";
+    setEnemyColor(e);
+
+    enemies.push(e);
+    gameArea.appendChild(e);
+}
+
+/* 敵色変更 */
+function setEnemyColor(e){
+    let ratio = e.hp / e.maxHP;
+    let color = "#0f0";
+    if(ratio < 0.7) color = "#ff0";
+    if(ratio < 0.3) color = "#f00";
+    e.style.background = color;
+    e.innerText = e.hp;
+}
+
+/*===============================================================
+    メインゲームループ（60fps）
+===============================================================*/
+function gameLoop(){
+    if(gameRunning){
+        moveBullets();
+        moveEnemies();
+        checkCollisions();
+        updateMoneyDisplay();
+        checkUpgradeCycle();
+        applyLaserDamage();
+    }
+    requestAnimationFrame(gameLoop);
+}
+gameLoop();
+
+/*===============================================================
+    弾の移動
+===============================================================*/
+function moveBullets(){
+    for(let i=bullets.length-1; i>=0; i--){
+        let b = bullets[i];
+        b.style.top = (b.offsetTop - 10) + "px";
+
+        if(b.offsetTop < -40){
+            b.remove();
+            bullets.splice(i,1);
+        }
+    }
+}
+
+/*===============================================================
+    敵の移動（速度に倍率適用）
+===============================================================*/
+function moveEnemies(){
+    for(let i=enemies.length-1; i>=0; i--){
+        let e = enemies[i];
+
+        let baseSpeed = gameArea.offsetHeight / (12 / enemySpeedLevel) / 60;
+
+        // スローゾーン
+        if(enableSlowZone){
+            let szTop = slowZone.offsetTop;
+            if(e.offsetTop > szTop){
+                baseSpeed *= 0.5;
+            }
+        }
+
+        e.style.top = e.offsetTop + baseSpeed + "px";
+
+        if(e.offsetTop > gameArea.offsetHeight - 80){
+            gameOver();
+        }
+    }
+}
+
+/*===============================================================
+    弾と敵の当たり判定
+===============================================================*/
+function checkCollisions(){
+    for(let i=enemies.length-1; i>=0; i--){
+        let e = enemies[i];
+        let rectE = e.getBoundingClientRect();
+
+        for(let j=bullets.length-1; j>=0; j--){
+            let b = bullets[j];
+            let rectB = b.getBoundingClientRect();
+
+            if(rectE.left < rectB.right &&
+               rectE.right > rectB.left &&
+               rectE.top < rectB.bottom &&
+               rectE.bottom > rectB.top){
+
+                e.hp -= b.power;
+                setEnemyColor(e);
+
+                if(!b.pierce){
+                    b.remove();
+                    bullets.splice(j,1);
+                }
+
+                if(bulletSpread){
+                    spawnSpreadBullets(e);
+                }
+
+                if(e.hp <= 0){
+                    money += e.maxHP * 10;
+                    e.remove();
+                    enemies.splice(i,1);
+                }
+            }
+        }
+    }
+}
+
+/* 周囲4方向の1ダメージ弾 */
+function spawnSpreadBullets(e){
+    let dirs = [
+        [0,-1],
+        [0,1],
+        [-1,0],
+        [1,0]
+    ];
+    for(let d of dirs){
+        let b = document.createElement("div");
+        b.classList.add("bullet");
+        b.style.left = e.offsetLeft + 25 + "px";
+        b.style.top = e.offsetTop + 25 + "px";
+        b.power = 1;
+        b.dx = d[0]*5;
+        b.dy = d[1]*5;
+        bullets.push(b);
+        gameArea.appendChild(b);
+    }
+}
+
+/*===============================================================
+    レーザーダメージ
+===============================================================*/
+function applyLaserDamage(){
+    if(!enableLaser) return;
+
+    let ly = laser.offsetTop;
+    for(let i=enemies.length-1; i>=0; i--){
+        let e = enemies[i];
+        let ey = e.offsetTop;
+
+        if(ey+50 > ly && ey < ly+5){
+            e.hp -= 1;
+            setEnemyColor(e);
+            if(e.hp <= 0){
+                money += e.maxHP * 10;
+                e.remove();
+                enemies.splice(i,1);
+            }
+        }
+    }
+}
+
+/*===============================================================
+    お金表示
+===============================================================*/
+function updateMoneyDisplay(){
+    moneyDisplay.innerText = "¥" + money;
+}
+
+/*===============================================================
+    30秒毎の待機画面
+===============================================================*/
+function checkUpgradeCycle(){
+    if(Date.now() - lastUpgradeTime > 30000){
+        openUpgradeScreen();
+        lastUpgradeTime = Date.now();
+    }
+}
+
+function openUpgradeScreen(){
+    gameRunning = false;
+    waitingScreen.style.display = "block";
+}
+
+startButton.onclick = ()=>{
+    waitingScreen.style.display = "none";
+    gameRunning = true;
+};
+
+/*===============================================================
+    強化メニュー表示
+===============================================================*/
+function updateUpgradeList(){
+    upgradesDiv.innerHTML = "";
+
+    const list = [
+        ["弾の威力 +0.25（100円）",100,()=>{ bulletPower += 0.25; }],
+        ["弾の頻度 1.05倍（100円）",100,()=>{ bulletFreq /= 1.05; }],
+        ["2連射（800円）",800,()=>{ bulletCount = 2; }],
+        ["弾が貫通（500円）",500,()=>{ bulletPierce = true; }],
+        ["周囲に1ダメ弾（1000円）",1000,()=>{ bulletSpread = true; }],
+        ["弾サイズ 1.05倍（100円）",100,()=>{ bulletSize *= 1.05; }],
+        ["横レーザー（500円）",500,()=>{ enableLaser = true; laser.style.display="block"; }],
+        ["スローゾーン（600円）",600,()=>{ enableSlowZone = true; slowZone.style.display="block"; }]
+    ];
+
+    list.forEach(u=>{
+        let div = document.createElement("div");
+        div.classList.add("upgrade");
+        div.innerText = u[0];
+        div.onclick = ()=>{
+            if(money >= u[1]){
+                money -= u[1];
+                u[2]();
+                updateUpgradeList();
+            }
+        };
+        upgradesDiv.appendChild(div);
+    });
+}
+
+setInterval(updateUpgradeList, 1000);
+
+/*===============================================================
+    5秒毎の敵強化
+===============================================================*/
+setInterval(()=>{
+
+    // 出現間隔短縮（下限0.5秒）
+    enemySpawnInterval = Math.max(500, enemySpawnInterval - 50);
+
+    // HP倍率1.05倍
+    enemyHPLevel *= 1.05;
+
+    // 敵速度1.025倍（上限5）
+    enemySpeedLevel = Math.min(5, enemySpeedLevel * 1.025);
+
+}, 5000);
+
+/*===============================================================
+    ゲームオーバー処理
+===============================================================*/
+function gameOver(){
+    alert("ゲームオーバー！");
+    location.reload();
+}
+
+/*===============================================================
+    汎用
+===============================================================*/
+function randomRange(min,max){
+    return Math.random()*(max-min)+min;
+}
+
+</script>
+</body>
+</html>
